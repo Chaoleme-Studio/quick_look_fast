@@ -15,6 +15,7 @@ internal static class ExplorerBridge
     private const int WhKeyboardLl = 13;
     private const int WhMouseLl = 14;
     private const int WmLButtonDown = 0x0201;
+    private const int WmLButtonUp = 0x0202;
     private const int WmKeyDown = 0x0100;
     private const int WmKeyUp = 0x0101;
     private const int VkSpace = 0x20;
@@ -280,25 +281,56 @@ internal static class ExplorerBridge
 
     private static IntPtr MouseHook(int code, IntPtr message, IntPtr data)
     {
-        if (code >= 0 && message.ToInt32() == WmLButtonDown)
+        int kind = code >= 0 ? message.ToInt32() : 0;
+        if (kind == WmLButtonDown || kind == WmLButtonUp)
         {
             MouseEvent mouse = (MouseEvent)Marshal.PtrToStructure(data, typeof(MouseEvent));
             if ((mouse.Flags & 1) == 0)
             {
                 IntPtr clicked = WindowFromPoint(mouse.Position);
-                IntPtr lister = GetAncestor(clicked, 2);
-                lock (Gate)
+                IntPtr root = GetAncestor(clicked, 2);
+                if (kind == WmLButtonDown)
                 {
-                    lastClickedWindow = clicked;
-                    lastClickedLister = lister;
-                    lastClickAt = Environment.TickCount;
-                    lastSelectionWindow = lister;
-                    lastSelectionAt = lastClickAt;
-                    Requests.SelectionInput();
+                    bool fileManager = IsFileManagerWindow(root);
+                    lock (Gate)
+                    {
+                        lastClickedWindow = clicked;
+                        lastClickedLister = root;
+                        lastClickAt = Environment.TickCount;
+                        if (fileManager)
+                        {
+                            lastSelectionWindow = root;
+                            lastSelectionAt = lastClickAt;
+                            Requests.SelectionInput();
+                        }
+                    }
+                }
+                else
+                {
+                    bool inFileDisplay = IsDopusFileDisplay(clicked, root);
+                    lock (Gate)
+                    {
+                        if (inFileDisplay && source != null && source.Kind == "dopus" && source.Window == root &&
+                            (clicked == source.Focus || IsChild(source.Focus, clicked) || IsChild(clicked, source.Focus)) &&
+                            NavigationQueue.Count < 32)
+                        {
+                            NavigationQueue.Enqueue(new Navigation { Key = "observe", SourceId = source.Id });
+                            Wake.Set();
+                        }
+                    }
                 }
             }
         }
         return CallNextHookEx(mouseHook, code, message, data);
+    }
+
+    private static bool IsFileManagerWindow(IntPtr window)
+    {
+        if (window == IntPtr.Zero) return false;
+        string windowClass = ClassName(window);
+        return windowClass == "CabinetWClass" || windowClass == "ExploreWClass" ||
+            windowClass == "Progman" || windowClass == "WorkerW" ||
+            windowClass.Equals("dopus.lister", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool RepairKeyboardHook()
@@ -486,25 +518,44 @@ internal static class ExplorerBridge
             SourceContext foreground = GetFocusedSource();
             PreviewRequestTracker.Decision before;
             int remaining = 0;
+            bool recentSelection = false;
+            string previousPath = null;
             lock (Gate)
             {
                 before = CheckPreviewRequest(request, foreground);
                 if (before == PreviewRequestTracker.Decision.Retry) Requests.Refresh(request.Ticket);
                 int age = unchecked(Environment.TickCount - lastSelectionAt);
-                if (lastSelectionWindow == request.Window && age >= 0 && age < 70) remaining = 70 - age;
+                if (lastSelectionWindow == request.Window && age >= 0 && age < 220)
+                {
+                    recentSelection = true;
+                    if (age < 70) remaining = 70 - age;
+                }
+                if (source != null && source.Window == request.Window) previousPath = source.Path;
+                else if (request.Kind != "dopus") previousPath = CachedSelection.LastPath(request.Window);
             }
             if (before == PreviewRequestTracker.Decision.Discard) return;
             if (remaining > 0) Thread.Sleep(remaining);
 
             string runtime = null;
-            string selected;
-            if (request.Kind == "dopus")
+            string selected = null;
+            int maxPolls = recentSelection ? 4 : 1;
+            for (int poll = 0; poll < maxPolls; poll++)
             {
-                runtime = DopusSelection.FindRuntime(request.Window);
-                DopusSelection.Selection result = DopusSelection.Query(runtime, request.Window, request.Focus);
-                selected = result == null ? null : result.Path;
+                if (request.Kind == "dopus")
+                {
+                    if (runtime == null) runtime = DopusSelection.FindRuntime(request.Window);
+                    DopusSelection.Selection result = DopusSelection.Query(runtime, request.Window, request.Focus);
+                    selected = result == null ? null : result.Path;
+                }
+                else selected = GetSelectedFile(shell, new SourceContext { Window = request.Window, Focus = request.Focus, Kind = request.Kind });
+
+                bool maybeStale = selected == null || (previousPath != null && String.Equals(selected, previousPath, StringComparison.OrdinalIgnoreCase));
+                if (!maybeStale || poll + 1 >= maxPolls) break;
+                bool interrupted;
+                lock (Gate) { interrupted = Requests.LatestSerial > request.Ticket.Serial; }
+                if (interrupted) return;
+                Thread.Sleep(35);
             }
-            else selected = GetSelectedFile(shell, new SourceContext { Window = request.Window, Focus = request.Focus, Kind = request.Kind });
 
             foreground = GetFocusedSource();
             PreviewRequestTracker.Decision after;
@@ -573,6 +624,16 @@ internal static class ExplorerBridge
         string selected = null;
         if (active.Kind == "dopus")
         {
+            if (navigation.Key == "observe")
+            {
+                int remaining = 0;
+                lock (Gate)
+                {
+                    int age = unchecked(Environment.TickCount - lastSelectionAt);
+                    if (lastSelectionWindow == active.Window && age >= 0 && age < 70) remaining = 70 - age;
+                }
+                if (remaining > 0) Thread.Sleep(remaining);
+            }
             DopusSelection.Selection result = navigation.Key == "observe"
                 ? DopusSelection.Query(active.Runtime, active.Window, active.Focus)
                 : DopusSelection.Navigate(active.Runtime, active.Window, navigation.Key);

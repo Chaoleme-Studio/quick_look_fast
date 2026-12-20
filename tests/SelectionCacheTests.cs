@@ -18,6 +18,7 @@ internal static class SelectionCacheTests
         Check(SelectionCache.MatchesSource(desktop, new IntPtr(20), "desktop", desktop, new IntPtr(20), "desktop", "C:\\a.txt"), "the live source covers the cache refresh race");
         Check(!SelectionCache.MatchesSource(desktop, new IntPtr(21), "desktop", desktop, new IntPtr(20), "desktop", "C:\\a.txt"), "a different focus must not reuse the source");
         Check(!cache.CanIntercept(new IntPtr(11), "desktop", 1100), "do not reuse another window's selection");
+        Check(cache.LastPath(desktop) == "C:\\a.txt" && cache.LastPath(new IntPtr(11)) == null, "last path is scoped to its source window");
         cache.Sample(desktop, "desktop", null, 1200);
         Check(!cache.CanIntercept(desktop, "desktop", 1201), "a cleared selection must not be intercepted");
         Check(cache.CanIntercept(new IntPtr(12), "dopus", 1201), "DOpus queries its selection on demand");

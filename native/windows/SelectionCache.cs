@@ -34,6 +34,11 @@ internal sealed class SelectionCache
         return foregroundWindow == window && !String.IsNullOrEmpty(path) && age >= 0 && age <= 500;
     }
 
+    internal string LastPath(IntPtr foregroundWindow)
+    {
+        return foregroundWindow == window ? path : null;
+    }
+
     internal static bool MatchesSource(IntPtr foregroundWindow, IntPtr foregroundFocus, string foregroundKind,
         IntPtr sourceWindow, IntPtr sourceFocus, string sourceKind, string selected)
     {

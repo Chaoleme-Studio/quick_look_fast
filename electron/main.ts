@@ -190,6 +190,7 @@ function hideWindow(ctx: PreviewContext): void {
   if (ctx.pinned || ctx !== active) { destroyWindow(ctx); return; }
   const restoreSourceFocus = ctx.window.isFocused();
   invalidate(ctx);
+  if (process.platform === 'win32' && !ctx.window.isDestroyed()) ctx.window.setTitle('QuickLook Fast');
   send(ctx, 'clear-preview');
   ctx.window.hide();
   if (ctx === active) forgetSource(restoreSourceFocus);
@@ -372,11 +373,11 @@ async function openFile(ctx: PreviewContext, filePath: string, triggeredAt = Dat
   ctx.markdownImages.clear();
   ctx.directories.clear();
   ctx.started = triggeredAt;
-  showWindow(ctx, focus);
   send(ctx, 'preview-start', {
     name: path.basename(filePath),
     ...(process.platform === 'darwin' ? { finderNavigation: Boolean(finderSourceId && finderNavigationReady) } : {}),
   });
+  showWindow(ctx, focus);
   try {
     const info = await stat(absolutePath);
     if (ctx.disposed || version !== ctx.version) return;

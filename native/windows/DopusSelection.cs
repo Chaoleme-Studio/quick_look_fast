@@ -212,10 +212,11 @@ internal static class DopusSelection
             // Prefer Opus' in-memory selection response; keep the documented
             // DOpusRT path as a fallback if window IPC is unavailable.
             long tab;
+            bool answered;
             Selection direct = QueryMessages(expectedLister, focused, delegate(string command) { return DopusIpc.Query(expectedLister, command); },
-                delegate(long parent, long child) { return IsChild(new IntPtr(parent), new IntPtr(child)); }, out tab);
+                delegate(long parent, long child) { return IsChild(new IntPtr(parent), new IntPtr(child)); }, out tab, out answered);
             if (direct != null) return direct;
-            if (String.IsNullOrEmpty(runtime)) return null;
+            if (answered || String.IsNullOrEmpty(runtime)) return null;
             temp = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "slowlook-dopus-" + Guid.NewGuid().ToString("N") + ".xml");
             Selection selection;
             if (!ReadInfo(runtime, temp, tab, out selection)) return null;
@@ -227,19 +228,33 @@ internal static class DopusSelection
 
     internal static Selection QueryMessages(IntPtr expectedLister, Func<string, string> query, out long tab)
     {
-        return QueryMessages(expectedLister, IntPtr.Zero, query, null, out tab);
+        bool ignored;
+        return QueryMessages(expectedLister, IntPtr.Zero, query, null, out tab, out ignored);
     }
 
     internal static Selection QueryMessages(IntPtr expectedLister, IntPtr focused, Func<string, string> query, Func<long, long, bool> isChild, out long tab)
     {
+        bool ignored;
+        return QueryMessages(expectedLister, focused, query, isChild, out tab, out ignored);
+    }
+
+    internal static Selection QueryMessages(IntPtr expectedLister, IntPtr focused, Func<string, string> query, Func<long, long, bool> isChild, out long tab, out bool answered)
+    {
         tab = 0;
+        answered = false;
         string paths = query("paths");
         if (paths != null) {
             tab = FindFocusedTab(paths, expectedLister.ToInt64(), focused.ToInt64(), isChild);
             if (tab == 0) tab = FindActiveTab(paths, expectedLister.ToInt64());
         }
         string response = query(tab == 0 ? "listsel" : "listsel,0x" + tab.ToString("X"));
-        Selection selection = response == null ? null : Parse(response);
+        if (response == null) return null;
+        Selection selection;
+        if (!TryParse(response, out selection)) return null;
+        // An explicit tab query that returned valid empty XML authoritatively
+        // means nothing is selected in that tab; avoid spawning DOpusRT.
+        if (tab != 0) answered = true;
+        else if (selection == null || selection.Lister == expectedLister.ToInt64()) answered = true;
         return IsExpected(selection, expectedLister) ? selection : null;
     }
 

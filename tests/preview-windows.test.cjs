@@ -213,6 +213,7 @@ for (const platform of ['darwin', 'win32']) {
       ipcMain.emit('set-pinned', { sender: a.webContents }, true);
       ipcMain.emit('hide-preview', { sender: c.webContents });
       assert.equal(c.visible, false);
+      if (platform === 'win32') assert.equal(c.title, 'QuickLook Fast', 'hiding clears the previous file title');
       ipcMain.emit('set-pinned', { sender: a.webContents }, false);
       assert.equal(c.destroyed, true, 'an unused prewarmed window is released when A becomes active');
       sendPreview(files[1], 'source-resumed');

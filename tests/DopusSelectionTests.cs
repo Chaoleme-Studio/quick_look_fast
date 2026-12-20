@@ -58,6 +58,17 @@ internal static class DopusSelectionTests
                 }, delegate(long parent, long child) { return parent == 0x21 && child == 0x2101; }, out resolvedTab);
                 Check(clickedPane != null && clickedPane.Path == first && resolvedTab == 0x21, "focus wins over a stale source flag in the same lister");
                 Check(String.Join("|", commands.ToArray()) == "paths|listsel,0x21", "do not query the other pane first");
+                bool answered;
+                DopusSelection.Selection emptyReply = DopusSelection.QueryMessages(new IntPtr(0x20), new IntPtr(0x2101), delegate(string command) {
+                    if (command == "paths") return paths;
+                    if (command == "listsel,0x21") return "<results><items lister='0x20'/></results>";
+                    return null;
+                }, delegate(long parent, long child) { return parent == 0x21 && child == 0x2101; }, out resolvedTab, out answered);
+                Check(emptyReply == null && answered && resolvedTab == 0x21, "authoritative empty IPC response must skip DOpusRT fallback");
+                DopusSelection.Selection failedReply = DopusSelection.QueryMessages(new IntPtr(0x20), new IntPtr(0x2101), delegate(string command) {
+                    return null;
+                }, delegate(long parent, long child) { return false; }, out resolvedTab, out answered);
+                Check(failedReply == null && !answered, "missing IPC response must allow DOpusRT fallback");
                 Environment.SetEnvironmentVariable("SLOWLOOK_TEST_STATE", state);
                 Environment.SetEnvironmentVariable("SLOWLOOK_TEST_NEXT", next);
                 string runtime = Path.GetFullPath(args[0]);
